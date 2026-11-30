@@ -2,7 +2,7 @@ import type { Account, AccountType, Category, FinanceSnapshot, Id, ImportJob, Im
 import { MockFinanceApi } from './mock/mock-api'
 import { ApiError, OutcomeUnknownError } from './errors'
 import { AUTH_SESSION_EXPIRED_EVENT } from './session-events'
-import type { AccountInput, ImportInput, ImportResult } from './types'
+import type { AccountInput, ImportInput, ImportResult, TransactionInput } from './types'
 
 type BackendAccount = { id: number; name: string; account_type: string; balance: string }
 type BackendTxn = { id: number; account_id: number; amount: string; description: string; category: string; transaction_date: string }
@@ -147,6 +147,89 @@ export class HttpFinanceApi extends MockFinanceApi {
     if (!response.ok && response.status !== 204) {
       throw new ApiError('unavailable', 'Unable to delete the account.')
     }
+  }
+
+  async createTransaction(input: TransactionInput, idempotencyKey: string): Promise<Transaction> {
+    const created = await this.writeTransaction('POST', '/api/transactions', input, idempotencyKey)
+    return this.mapBackendTxn(created, new Date().toISOString())
+  }
+
+  async updateTransaction(id: Id, input: TransactionInput): Promise<Transaction> {
+    const updated = await this.writeTransaction('PUT', `/api/transactions/${id}`, input)
+    return this.mapBackendTxn(updated, new Date().toISOString())
+  }
+
+  async deleteTransaction(id: Id): Promise<void> {
+    const scopeVersion = this.scopeVersion
+    let response: Response
+    try {
+      response = await fetch(`/api/transactions/${id}`, {
+        method: 'DELETE',
+        credentials: 'include',
+        cache: 'no-store',
+      })
+    } catch {
+      throw new ApiError('unavailable', 'Unable to delete the transaction. Check your connection.')
+    }
+    this.assertSession(response, scopeVersion)
+    if (response.status === 404) throw new ApiError('not_found', 'Transaction not found.')
+    if (!response.ok && response.status !== 204) {
+      throw new ApiError('unavailable', 'Unable to delete the transaction.')
+    }
+  }
+
+  private transactionBody(input: TransactionInput) {
+    const accountId = Number(input.accountId)
+    if (!Number.isInteger(accountId) || accountId <= 0) {
+      throw new ApiError('validation', 'Choose a valid account.')
+    }
+    const signedCents = input.type === 'expense' ? -input.amount : input.amount
+    return {
+      account_id: accountId,
+      amount: (signedCents / 100).toFixed(2),
+      description: input.description.trim(),
+      category: this.lastCategories.find((c) => c.id === input.categoryId)?.name ?? '',
+      transaction_date: input.date,
+    }
+  }
+
+  private async writeTransaction(
+    method: 'POST' | 'PUT',
+    path: string,
+    input: TransactionInput,
+    idempotencyKey?: string,
+  ): Promise<BackendTxn> {
+    const scopeVersion = this.scopeVersion
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+    if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey
+    let response: Response
+    try {
+      response = await fetch(path, {
+        method,
+        credentials: 'include',
+        cache: 'no-store',
+        headers,
+        body: JSON.stringify(this.transactionBody(input)),
+      })
+    } catch {
+      if (idempotencyKey) {
+        throw new OutcomeUnknownError(idempotencyKey, 'The transaction was sent, but no confirmation came back.')
+      }
+      throw new ApiError('unavailable', 'Unable to save the transaction. Check your connection.')
+    }
+    this.assertSession(response, scopeVersion)
+    if (response.status === 422) throw new ApiError('validation', 'Check the transaction details you entered.')
+    if (response.status === 404) throw new ApiError('not_found', 'Transaction not found.')
+    if (!response.ok) throw new ApiError('unavailable', 'Unable to save the transaction.')
+    return (await response.json()) as BackendTxn
+  }
+
+  private assertSession(response: Response, scopeVersion: number): void {
+    if (response.status !== 401) return
+    if (scopeVersion === this.scopeVersion && typeof window !== 'undefined') {
+      window.dispatchEvent(new Event(AUTH_SESSION_EXPIRED_EVENT))
+    }
+    throw new ApiError('unauthenticated', 'Your session expired. Please sign in again.')
   }
 
   async runImport(input: ImportInput, idempotencyKey: string): Promise<ImportResult> {

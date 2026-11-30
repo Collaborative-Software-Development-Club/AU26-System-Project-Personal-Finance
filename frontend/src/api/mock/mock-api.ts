@@ -123,12 +123,6 @@ export abstract class MockFinanceApi implements FinanceApi {
     return c
   }
 
-  private transaction(id: Id): Transaction {
-    const t = this.db.transactions.find((x) => x.id === id)
-    if (!t) throw new ApiError('not_found', 'Transaction not found.')
-    return t
-  }
-
   private budget(id: Id): Budget {
     const b = this.db.budgets.find((x) => x.id === id)
     if (!b) throw new ApiError('not_found', 'Budget not found.')
@@ -226,41 +220,7 @@ export abstract class MockFinanceApi implements FinanceApi {
   // Transactions
   // -------------------------------------------------------------------------
 
-  async createTransaction(input: TransactionInput, idempotencyKey: string): Promise<Transaction> {
-    await this.wait(input.description)
-    const existing = this.idempotency[idempotencyKey]
-    if (existing?.kind === 'transaction') {
-      // Same key → same result. This is what makes retries safe.
-      return clone(this.transaction(existing.entityId))
-    }
-    failIfRequested(input.description)
-    const account = this.assertActiveAccount(input.accountId)
-    this.assertCategoryFor(input.categoryId, input.type)
-    if (input.amount <= 0) throw new ApiError('validation', 'Amount must be greater than zero.', { amount: 'Invalid' })
-    const tx: Transaction = {
-      id: createId('tx'),
-      description: input.description.trim(),
-      type: input.type,
-      amount: input.amount,
-      currency: account.currency,
-      accountId: input.accountId,
-      categoryId: input.categoryId,
-      date: input.date,
-      notes: input.notes?.trim() || null,
-      source: 'manual',
-      status: 'posted',
-      transferId: null,
-      transferDirection: null,
-      recurringRuleId: null,
-      importId: null,
-      createdAt: nowISO(),
-    }
-    this.db.transactions = [...this.db.transactions, tx]
-    this.idempotency[idempotencyKey] = { kind: 'transaction', entityId: tx.id }
-    this.persist()
-    loseResponseIfRequested(input.description, idempotencyKey)
-    return clone(tx)
-  }
+  abstract createTransaction(input: TransactionInput, idempotencyKey: string): Promise<Transaction>
 
   async lookupTransaction(idempotencyKey: string): Promise<Transaction | null> {
     await this.wait()
@@ -270,41 +230,9 @@ export abstract class MockFinanceApi implements FinanceApi {
     return tx ? clone(tx) : null
   }
 
-  async updateTransaction(id: Id, input: TransactionInput): Promise<Transaction> {
-    await this.wait(input.description)
-    failIfRequested(input.description)
-    const existing = this.transaction(id)
-    if (existing.type === 'transfer') {
-      throw new ApiError('conflict', 'Transfer legs cannot be edited directly. Delete the transfer and record it again.')
-    }
-    const account = this.assertActiveAccount(input.accountId)
-    this.assertCategoryFor(input.categoryId, input.type)
-    if (input.amount <= 0) throw new ApiError('validation', 'Amount must be greater than zero.', { amount: 'Invalid' })
-    const updated: Transaction = {
-      ...existing,
-      description: input.description.trim(),
-      type: input.type,
-      amount: input.amount,
-      currency: account.currency,
-      accountId: input.accountId,
-      categoryId: input.categoryId,
-      date: input.date,
-      notes: input.notes?.trim() || null,
-    }
-    this.db.transactions = this.replace(this.db.transactions, updated)
-    this.persist()
-    return clone(updated)
-  }
+  abstract updateTransaction(id: Id, input: TransactionInput): Promise<Transaction>
 
-  async deleteTransaction(id: Id): Promise<void> {
-    await this.wait()
-    const tx = this.transaction(id)
-    if (tx.type === 'transfer') {
-      throw new ApiError('conflict', 'This transaction is one leg of a transfer. Delete the transfer instead so both accounts stay consistent.')
-    }
-    this.db.transactions = this.db.transactions.filter((t) => t.id !== id)
-    this.persist()
-  }
+  abstract deleteTransaction(id: Id): Promise<void>
 
   // -------------------------------------------------------------------------
   // Transfers
