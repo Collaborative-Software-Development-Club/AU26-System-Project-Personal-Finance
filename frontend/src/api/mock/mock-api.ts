@@ -21,7 +21,6 @@ import {
   type Category,
   type FinanceSnapshot,
   type Id,
-  type ImportJob,
   type RecurringRule,
   type Transaction,
   type Transfer,
@@ -73,7 +72,7 @@ function clone<T>(value: T): T {
   return structuredClone(value)
 }
 
-export class MockFinanceApi implements FinanceApi {
+export abstract class MockFinanceApi implements FinanceApi {
   private db: FinanceSnapshot
   private idempotency: Record<string, IdempotencyRecord>
   private scopeRevision = 0
@@ -189,27 +188,7 @@ export class MockFinanceApi implements FinanceApi {
   // Accounts
   // -------------------------------------------------------------------------
 
-  async createAccount(input: AccountInput): Promise<Account> {
-    await this.wait(input.name)
-    failIfRequested(input.name)
-    if (input.openingBalance < 0 && !isLiabilityAccountType(input.type)) {
-      throw new ApiError('validation', 'Only credit accounts may start with a negative balance.', { openingBalance: 'Invalid' })
-    }
-    const account: Account = {
-      id: createId('acc'),
-      name: input.name.trim(),
-      type: input.type,
-      currency: input.currency,
-      openingBalance: input.openingBalance,
-      status: 'active',
-      description: input.description?.trim() || null,
-      color: input.color,
-      createdAt: nowISO(),
-    }
-    this.db.accounts = [...this.db.accounts, account]
-    this.persist()
-    return clone(account)
-  }
+  abstract createAccount(input: AccountInput): Promise<Account>
 
   async updateAccount(id: Id, input: AccountInput): Promise<Account> {
     await this.wait(input.name)
@@ -241,20 +220,7 @@ export class MockFinanceApi implements FinanceApi {
     return clone(updated)
   }
 
-  async deleteAccount(id: Id): Promise<void> {
-    await this.wait()
-    const account = this.account(id)
-    const count = this.db.transactions.filter((t) => t.accountId === id).length
-    if (count > 0) {
-      throw new ApiError(
-        'conflict',
-        `"${account.name}" has ${count} transaction${count === 1 ? '' : 's'}. Archive it instead, or delete its transactions first.`,
-      )
-    }
-    this.db.accounts = this.db.accounts.filter((a) => a.id !== id)
-    this.db.recurringRules = this.db.recurringRules.filter((r) => r.accountId !== id)
-    this.persist()
-  }
+  abstract deleteAccount(id: Id): Promise<void>
 
   // -------------------------------------------------------------------------
   // Transactions
@@ -672,66 +638,7 @@ export class MockFinanceApi implements FinanceApi {
   // Import
   // -------------------------------------------------------------------------
 
-  async runImport(input: ImportInput, idempotencyKey: string): Promise<ImportResult> {
-    await this.wait(input.fileName)
-    const existing = this.idempotency[idempotencyKey]
-    if (existing?.kind === 'import') {
-      const job = this.db.importJobs.find((j) => j.id === existing.entityId)
-      if (job) return { job: clone(job), transactions: clone(this.db.transactions.filter((t) => t.importId === job.id)) }
-    }
-    failIfRequested(input.fileName)
-    const jobId = createId('imp')
-    const createdAt = nowISO()
-    const created: Transaction[] = []
-    const errors = [...input.invalidRows]
-    for (const row of input.rows) {
-      try {
-        const account = this.assertActiveAccount(row.accountId)
-        if (row.categoryId) this.assertCategoryFor(row.categoryId, row.type)
-        if (row.amount <= 0) throw new ApiError('validation', 'Amount must be greater than zero.')
-        created.push({
-          id: createId('tx'),
-          description: row.description.trim() || 'Imported transaction',
-          type: row.type,
-          amount: row.amount,
-          currency: account.currency,
-          accountId: row.accountId,
-          categoryId: row.categoryId,
-          date: row.date,
-          notes: row.notes,
-          source: 'import',
-          status: 'posted',
-          transferId: null,
-          transferDirection: null,
-          recurringRuleId: null,
-          importId: jobId,
-          createdAt,
-        })
-      } catch (e) {
-        errors.push({ row: row.row, field: null, message: e instanceof Error ? e.message : 'Row rejected.' })
-      }
-    }
-    const failedRows = errors.length
-    const totalRows = input.rows.length + input.invalidRows.length + input.skippedRows
-    const job: ImportJob = {
-      id: jobId,
-      fileName: input.fileName,
-      createdAt,
-      accountId: input.accountId,
-      totalRows,
-      successfulRows: created.length,
-      failedRows,
-      skippedRows: input.skippedRows,
-      status: created.length === 0 && failedRows > 0 ? 'failed' : failedRows > 0 ? 'partial' : 'completed',
-      errors,
-    }
-    this.db.transactions = [...this.db.transactions, ...created]
-    this.db.importJobs = [job, ...this.db.importJobs]
-    this.idempotency[idempotencyKey] = { kind: 'import', entityId: jobId }
-    this.persist()
-    loseResponseIfRequested(input.fileName, idempotencyKey)
-    return { job: clone(job), transactions: clone(created) }
-  }
+  abstract runImport(input: ImportInput, idempotencyKey: string): Promise<ImportResult>
 
   async lookupImport(idempotencyKey: string): Promise<ImportResult | null> {
     await this.wait()

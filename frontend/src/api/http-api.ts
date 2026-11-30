@@ -24,7 +24,7 @@ export class HttpFinanceApi extends MockFinanceApi {
   private scopeVersion = 0
   private lastCategories: Category[] = []
 
-  override setUserScope(userId: string | null): void {
+  setUserScope(userId: string | null): void {
     ++this.scopeVersion
     super.setUserScope(userId)
     this.lastCategories = []
@@ -79,7 +79,7 @@ export class HttpFinanceApi extends MockFinanceApi {
     return data
   }
 
-  override async createAccount(input: AccountInput): Promise<Account> {
+  async createAccount(input: AccountInput): Promise<Account> {
     const scopeVersion = this.scopeVersion
     let response: Response
     try {
@@ -122,7 +122,7 @@ export class HttpFinanceApi extends MockFinanceApi {
     }
   }
 
-  override async deleteAccount(id: Id): Promise<void> {
+  async deleteAccount(id: Id): Promise<void> {
     const scopeVersion = this.scopeVersion
     let response: Response
     try {
@@ -149,7 +149,7 @@ export class HttpFinanceApi extends MockFinanceApi {
     }
   }
 
-  override async runImport(input: ImportInput, idempotencyKey: string): Promise<ImportResult> {
+  async runImport(input: ImportInput, idempotencyKey: string): Promise<ImportResult> {
     const scopeVersion = this.scopeVersion
     const payload = {
       upload_id: idempotencyKey,
